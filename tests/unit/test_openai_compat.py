@@ -103,3 +103,50 @@ async def test_secrets_and_bodies_never_appear_in_error_messages():
     with pytest.raises(ProviderError) as info:
         await provider.complete(REQUEST)
     assert "sk-very-secret" not in str(info.value)
+
+
+async def test_extra_request_and_message_fields_are_forwarded():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json=OK_BODY)
+
+    request = ChatCompletionRequest.model_validate(
+        {
+            "messages": [
+                {"role": "developer", "content": "be brief"},
+                {"role": "tool", "content": "42", "tool_call_id": "call_1"},
+                {"role": "user", "content": [{"type": "text", "text": "hi"}]},
+            ],
+            "top_p": 0.5,
+            "tools": [{"type": "function", "function": {"name": "f"}}],
+        }
+    )
+    await make_provider(handler).complete(request)
+
+    body = seen["body"]
+    assert body["top_p"] == 0.5
+    assert body["tools"][0]["function"]["name"] == "f"
+    assert body["messages"][1]["tool_call_id"] == "call_1"
+    assert body["messages"][2]["content"] == [{"type": "text", "text": "hi"}]
+
+
+async def test_tool_calls_in_the_reply_are_preserved():
+    reply = {
+        **OK_BODY,
+        "choices": [
+            {
+                "index": 0,
+                "finish_reason": "tool_calls",
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [{"id": "c1", "type": "function"}],
+                },
+            }
+        ],
+    }
+    response = await make_provider(lambda r: httpx.Response(200, json=reply)).complete(REQUEST)
+    dumped = response.model_dump(mode="json")
+    assert dumped["choices"][0]["message"]["tool_calls"][0]["id"] == "c1"

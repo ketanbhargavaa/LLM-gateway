@@ -1,31 +1,12 @@
-import pytest
-from fastapi.testclient import TestClient
-
-from app.config import Settings
-from app.main import create_app
-
-BODY = {"model": "auto", "messages": [{"role": "user", "content": "hello"}]}
+from tests.conftest import BODY, mocks
 
 
-@pytest.fixture
-def client():
-    settings = Settings(
-        provider_mode="mock",
-        mock_latency_ms=0,
-        breaker_failure_threshold=2,
-        breaker_cooldown_seconds=60,
-        _env_file=None,
-    )
-    with TestClient(create_app(settings)) as c:
-        yield c
+def post(client, headers, body=BODY):
+    return client.post("/v1/chat/completions", json=body, headers=headers)
 
 
-def mocks(client):
-    return client.app.state.router.providers
-
-
-def test_returns_openai_shaped_response(client):
-    r = client.post("/v1/chat/completions", json=BODY)
+def test_returns_openai_shaped_response(client, headers):
+    r = post(client, headers)
     assert r.status_code == 200
     data = r.json()
     assert data["object"] == "chat.completion"
@@ -34,26 +15,24 @@ def test_returns_openai_shaped_response(client):
     assert r.headers["x-gateway-attempts"] == "1"
 
 
-def test_falls_back_when_primary_is_down(client):
+def test_falls_back_when_primary_is_down(client, headers):
     mocks(client)[0].set_down()
-    r = client.post("/v1/chat/completions", json=BODY)
+    r = post(client, headers)
     assert r.status_code == 200
     assert r.headers["x-gateway-provider"] == "mock-gemini"
     assert r.headers["x-gateway-attempts"] == "2"
 
 
-def test_two_providers_down_still_served_by_third(client):
+def test_two_providers_down_still_served_by_third(client, headers):
     mocks(client)[0].set_down()
     mocks(client)[1].set_down()
-    r = client.post("/v1/chat/completions", json=BODY)
-    assert r.status_code == 200
-    assert r.headers["x-gateway-provider"] == "mock-grok"
+    assert post(client, headers).headers["x-gateway-provider"] == "mock-grok"
 
 
-def test_all_providers_down_returns_502_in_openai_error_format(client):
+def test_all_providers_down_returns_502_in_openai_error_format(client, headers):
     for p in mocks(client):
         p.set_down()
-    r = client.post("/v1/chat/completions", json=BODY)
+    r = post(client, headers)
     assert r.status_code == 502
     error = r.json()["error"]
     assert error["code"] == "all_providers_failed"
@@ -64,35 +43,50 @@ def test_all_providers_down_returns_502_in_openai_error_format(client):
     ]
 
 
-def test_returns_503_when_every_breaker_is_open(client):
+def test_returns_503_when_every_breaker_is_open(client, headers):
     for p in mocks(client):
         p.set_down()
     for _ in range(2):  # threshold is 2, so both calls trip every breaker
-        client.post("/v1/chat/completions", json=BODY)
-    r = client.post("/v1/chat/completions", json=BODY)
-    assert r.status_code == 503
+        post(client, headers)
+    assert post(client, headers).status_code == 503
 
 
-def test_provider_status_shows_breaker_opening(client):
+def test_provider_status_shows_breaker_opening(client, headers):
+    from tests.conftest import ADMIN
+
     mocks(client)[0].set_down()
     for _ in range(2):
-        client.post("/v1/chat/completions", json=BODY)
-    status = {p["name"]: p for p in client.get("/providers/status").json()}
+        post(client, headers)
+    status = {p["name"]: p for p in client.get("/providers/status", headers=ADMIN).json()}
     assert status["mock-openai"]["state"] == "open"
     assert status["mock-gemini"]["state"] == "closed"
 
 
-def test_streaming_is_rejected_for_now(client):
-    r = client.post("/v1/chat/completions", json={**BODY, "stream": True})
+def test_streaming_is_rejected_for_now(client, headers):
+    r = post(client, headers, {**BODY, "stream": True})
     assert r.status_code == 400
     assert r.json()["error"]["code"] == "stream_not_supported"
 
 
-def test_empty_messages_rejected(client):
-    r = client.post("/v1/chat/completions", json={"model": "auto", "messages": []})
-    assert r.status_code == 422
+def test_empty_messages_rejected(client, headers):
+    assert post(client, headers, {"model": "auto", "messages": []}).status_code == 422
 
 
-def test_unknown_extra_fields_are_ignored(client):
-    r = client.post("/v1/chat/completions", json={**BODY, "top_p": 0.9, "user": "u1"})
+def test_extra_fields_are_accepted(client, headers):
+    assert post(client, headers, {**BODY, "top_p": 0.9, "user": "u1"}).status_code == 200
+
+
+def test_developer_role_and_list_content_are_accepted(client, headers):
+    body = {
+        "messages": [
+            {"role": "developer", "content": "be brief"},
+            {"role": "user", "content": [{"type": "text", "text": "hello parts"}]},
+        ]
+    }
+    r = post(client, headers, body)
     assert r.status_code == 200
+    assert r.json()["choices"][0]["message"]["content"].endswith("You said: hello parts")
+
+
+def test_health_needs_no_key(client):
+    assert client.get("/health").status_code == 200

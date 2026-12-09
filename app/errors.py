@@ -12,6 +12,7 @@ class GatewayError(Exception):
         error_type: str = "gateway_error",
         code: str | None = None,
         attempts: list[dict[str, str]] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
@@ -19,6 +20,7 @@ class GatewayError(Exception):
         self.error_type = error_type
         self.code = code
         self.attempts = attempts
+        self.headers = headers
 
 
 async def gateway_error_handler(_: Request, exc: GatewayError) -> JSONResponse:
@@ -29,4 +31,4 @@ async def gateway_error_handler(_: Request, exc: GatewayError) -> JSONResponse:
     }
     if exc.attempts is not None:
         body["attempts"] = exc.attempts
-    return JSONResponse(status_code=exc.status_code, content={"error": body})
+    return JSONResponse(status_code=exc.status_code, content={"error": body}, headers=exc.headers)

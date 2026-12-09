@@ -1,7 +1,7 @@
 from functools import lru_cache
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     environment: str = "dev"
     log_level: str = "INFO"
 
+    # --- providers (Phase 1) ---
     # "mock" needs no API keys; "live" calls the real providers.
     provider_mode: Literal["mock", "live"] = "mock"
     # Priority order, comma separated. Names: openai, gemini, grok.
@@ -40,6 +41,42 @@ class Settings(BaseSettings):
     xai_api_key: SecretStr | None = None
     xai_base_url: str = "https://api.x.ai/v1"
     xai_model: str | None = None
+
+    # --- storage (Phase 2) ---
+    # SQLite by default so the project runs without Docker; use Postgres in production:
+    #   postgresql+asyncpg://user:password@host:5432/dbname
+    database_url: str = "sqlite+aiosqlite:///./gateway.db"
+    # Empty = in-memory store (single process only). Set to use Redis, e.g. redis://localhost:6379/0
+    redis_url: str | None = None
+    # For tests and quick experiments only. Real deployments use `alembic upgrade head`.
+    create_tables_on_startup: bool = False
+
+    # --- auth and limits ---
+    # Protects /admin/* and /providers/status. Admin endpoints are disabled while unset.
+    admin_api_key: SecretStr | None = None
+    default_rate_limit_per_minute: int = 60
+
+    # --- cache and pricing ---
+    cache_enabled: bool = True
+    # "deterministic": cache only requests with temperature=0. "all": cache every request.
+    cache_mode: Literal["deterministic", "all"] = "deterministic"
+    cache_ttl_seconds: int = 3600
+    pricing_file: str = "pricing.json"
+
+    @field_validator(
+        "openai_api_key",
+        "gemini_api_key",
+        "xai_api_key",
+        "admin_api_key",
+        "openai_model",
+        "gemini_model",
+        "xai_model",
+        "redis_url",
+        mode="before",
+    )
+    @classmethod
+    def _empty_string_means_unset(cls, value: Any) -> Any:
+        return None if value == "" else value
 
     @property
     def provider_names(self) -> list[str]:

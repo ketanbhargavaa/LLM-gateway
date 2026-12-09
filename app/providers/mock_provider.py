@@ -9,6 +9,7 @@ from app.schemas import (
     ChatCompletionResponse,
     Choice,
     Usage,
+    message_text,
 )
 
 
@@ -44,9 +45,11 @@ class MockProvider(Provider):
                 f"{self.name}: simulated outage", provider=self.name, status_code=503
             )
 
-        last_user = next((m.content for m in reversed(request.messages) if m.role == "user"), "")
+        last_user = next(
+            (message_text(m) for m in reversed(request.messages) if m.role == "user"), ""
+        )
         text = f"[{self.name}] You said: {last_user}"
-        prompt_tokens = sum(len(m.content.split()) for m in request.messages)
+        prompt_tokens = sum(len(message_text(m).split()) for m in request.messages)
         completion_tokens = len(text.split())
         return ChatCompletionResponse(
             id=f"mock-{uuid.uuid4().hex[:12]}",

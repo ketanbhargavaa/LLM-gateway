@@ -1,18 +1,13 @@
-from typing import Annotated
+from fastapi import APIRouter
 
-from fastapi import APIRouter, Depends
+from app.dependencies import AdminDep, RouterDep
 
-from app.core.router import Router
-from app.dependencies import get_router
-
-router = APIRouter(tags=["providers"])
+router = APIRouter(tags=["providers"], dependencies=[AdminDep])
 
 
 @router.get("/providers/status")
-async def providers_status(
-    gateway_router: Annotated[Router, Depends(get_router)],
-) -> list[dict[str, object]]:
-    """Circuit-breaker state of every provider, in priority order."""
+async def providers_status(gateway_router: RouterDep) -> list[dict[str, object]]:
+    """Circuit-breaker state of every provider, in priority order. Admin only."""
     return [
         {
             "name": p.name,
