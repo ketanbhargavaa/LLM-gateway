@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     app_name: str = "llm-gateway"
     environment: str = "dev"
     log_level: str = "INFO"
+    # "json" = one JSON object per line (for log aggregation); "text" = readable, for local use.
+    log_format: Literal["json", "text"] = "json"
 
     # --- providers (Phase 1) ---
     # "mock" needs no API keys; "live" calls the real providers.

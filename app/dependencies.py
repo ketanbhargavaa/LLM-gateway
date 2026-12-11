@@ -14,6 +14,7 @@ from app.core.rate_limiter import RateLimiter
 from app.core.router import Router
 from app.db.models import ApiKey
 from app.errors import GatewayError
+from app.observability.metrics import Metrics
 
 
 def get_settings(request: Request) -> Settings:
@@ -22,6 +23,10 @@ def get_settings(request: Request) -> Settings:
 
 def get_router(request: Request) -> Router:
     return request.app.state.router
+
+
+def get_metrics(request: Request) -> Metrics:
+    return request.app.state.metrics
 
 
 def get_pricing(request: Request) -> Pricing:
@@ -43,6 +48,7 @@ async def get_session(request: Request) -> AsyncIterator[AsyncSession]:
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 RouterDep = Annotated[Router, Depends(get_router)]
+MetricsDep = Annotated[Metrics, Depends(get_metrics)]
 PricingDep = Annotated[Pricing, Depends(get_pricing)]
 RateLimiterDep = Annotated[RateLimiter, Depends(get_rate_limiter)]
 CacheDep = Annotated[ResponseCache, Depends(get_cache)]

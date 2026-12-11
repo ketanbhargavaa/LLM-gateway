@@ -7,8 +7,9 @@ from sqlalchemy import select
 from app.core.keys import generate_key, hash_key, key_display_prefix
 from app.core.usage import month_start, usage_totals
 from app.db.models import ApiKey
-from app.dependencies import AdminDep, SessionDep, SettingsDep
+from app.dependencies import AdminDep, RouterDep, SessionDep, SettingsDep
 from app.errors import GatewayError
+from app.providers.mock_provider import MockProvider
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[AdminDep])
 
@@ -107,3 +108,40 @@ async def all_usage(session: SessionDep) -> dict[str, object]:
             for t in totals
         ],
     }
+
+
+class MockTuning(BaseModel):
+    failure_rate: float | None = Field(default=None, ge=0, le=1)
+    latency_ms: int | None = Field(default=None, ge=0, le=60_000)
+
+
+def _find_mock(gateway_router, name: str) -> MockProvider:
+    for provider in gateway_router.providers:
+        if isinstance(provider, MockProvider) and provider.name in (name, f"mock-{name}"):
+            return provider
+    raise GatewayError(
+        404, f"No mock provider named {name!r}.", "invalid_request_error", "mock_not_found"
+    )
+
+
+def _mock_info(p: MockProvider) -> dict[str, object]:
+    return {"name": p.name, "failure_rate": p.failure_rate, "latency_ms": p.latency_ms}
+
+
+@router.get("/mock-providers")
+async def list_mock_providers(gateway_router: RouterDep) -> list[dict[str, object]]:
+    """Mock providers and their current failure rate and latency (mock mode only)."""
+    return [_mock_info(p) for p in gateway_router.providers if isinstance(p, MockProvider)]
+
+
+@router.put("/mock-providers/{name}")
+async def tune_mock_provider(
+    name: str, body: MockTuning, gateway_router: RouterDep
+) -> dict[str, object]:
+    """Break or heal a mock provider at runtime. This drives the outage demo."""
+    provider = _find_mock(gateway_router, name)
+    if body.failure_rate is not None:
+        provider.failure_rate = body.failure_rate
+    if body.latency_ms is not None:
+        provider.latency_ms = body.latency_ms
+    return _mock_info(provider)

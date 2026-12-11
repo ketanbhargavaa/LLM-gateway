@@ -1,0 +1,72 @@
+groups:
+  - name: llm-gateway
+    rules:
+      - alert: GatewayDown
+        expr: up{job="gateway"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The gateway cannot be scraped"
+          description: "Prometheus has not been able to scrape the gateway for 1 minute. It may be down."
+
+      - alert: ProviderCircuitOpen
+        expr: gateway_circuit_breaker_state == 2
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Provider {{ $labels.provider }} is failing (circuit breaker open)"
+          description: "Traffic is being routed to the other providers. Check {{ $labels.provider }}'s status and API key."
+
+      - alert: AllProvidersUnavailable
+        # min() is 2 only when every provider's breaker is open
+        expr: min(gateway_circuit_breaker_state) == 2
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Every provider is unavailable"
+          description: "All circuit breakers are open, so chat requests are failing with 503."
+
+      - alert: HighErrorRate
+        # More than 5% of chat requests returned 5xx, and there is enough traffic to matter.
+        expr: |
+          (
+            sum(rate(gateway_http_requests_total{route="/v1/chat/completions",status=~"5.."}[5m]))
+            /
+            sum(rate(gateway_http_requests_total{route="/v1/chat/completions"}[5m]))
+          ) > 0.05
+          and
+          sum(rate(gateway_http_requests_total{route="/v1/chat/completions"}[5m])) > 0.1
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "More than 5% of chat requests are failing"
+          description: "The 5xx rate on /v1/chat/completions has been above 5% for 2 minutes."
+
+      - alert: HighLatencyP95
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(gateway_chat_request_duration_seconds_bucket{result="success"}[5m]))
+          ) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 chat latency is above 5 seconds"
+          description: "Successful chat requests are slow. Check provider latency and timeouts."
+
+      - alert: HighFallbackRate
+        expr: |
+          sum(rate(gateway_fallbacks_total[5m]))
+          /
+          sum(rate(gateway_chat_requests_total{result="success"}[5m]))
+          > 0.2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 20% of requests are being served by a fallback provider"
+          description: "The primary provider is struggling. Cost and latency may change."

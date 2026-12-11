@@ -11,6 +11,7 @@ from app.core.usage import month_spend_microusd, record_usage
 from app.dependencies import (
     ApiKeyDep,
     CacheDep,
+    MetricsDep,
     PricingDep,
     RateLimiterDep,
     RouterDep,
@@ -18,6 +19,7 @@ from app.dependencies import (
     SettingsDep,
 )
 from app.errors import GatewayError
+from app.observability.metrics import Metrics
 from app.providers.base import ProviderError
 from app.schemas import ChatCompletionRequest, ChatCompletionResponse
 
@@ -25,8 +27,8 @@ logger = logging.getLogger("gateway.chat")
 router = APIRouter(prefix="/v1", tags=["chat"])
 
 
-def _elapsed_ms(started: float) -> int:
-    return int((time.perf_counter() - started) * 1000)
+def _seconds_since(started: float) -> float:
+    return time.perf_counter() - started
 
 
 def _is_cacheable(body: ChatCompletionRequest, settings: Settings) -> bool:
@@ -34,7 +36,7 @@ def _is_cacheable(body: ChatCompletionRequest, settings: Settings) -> bool:
 
 
 async def _enforce_rate_limit(
-    limiter: RateLimiter, api_key_id: int, limit: int, response: Response
+    limiter: RateLimiter, metrics: Metrics, api_key_id: int, limit: int, response: Response
 ) -> None:
     try:
         result = await limiter.check(api_key_id, limit)
@@ -47,6 +49,8 @@ async def _enforce_rate_limit(
         "X-RateLimit-Reset": str(result.reset_seconds),
     }
     if not result.allowed:
+        metrics.observe_rejection("rate_limit")
+        logger.warning("rate limit exceeded", extra={"api_key_id": api_key_id})
         raise GatewayError(
             429,
             f"Rate limit of {result.limit} requests per minute exceeded.",
@@ -85,6 +89,7 @@ async def chat_completions(
     cache: CacheDep,
     pricing: PricingDep,
     settings: SettingsDep,
+    metrics: MetricsDep,
 ) -> ChatCompletionResponse:
     started = time.perf_counter()
     key_id = api_key.id
@@ -94,10 +99,12 @@ async def chat_completions(
             400, "Streaming is not supported yet.", "invalid_request_error", "stream_not_supported"
         )
 
-    await _enforce_rate_limit(limiter, key_id, api_key.rate_limit_per_minute, response)
+    await _enforce_rate_limit(limiter, metrics, key_id, api_key.rate_limit_per_minute, response)
 
     budget = api_key.monthly_budget_microusd
     if budget is not None and await month_spend_microusd(session, key_id) >= budget:
+        metrics.observe_rejection("budget_exceeded")
+        logger.warning("monthly budget exhausted", extra={"api_key_id": key_id})
         raise GatewayError(
             429,
             "Monthly budget exhausted for this API key.",
@@ -114,6 +121,7 @@ async def chat_completions(
             response.headers["X-Gateway-Cache"] = "HIT"
             response.headers["X-Gateway-Provider"] = hit.provider
             usage = hit.response.usage
+            seconds = _seconds_since(started)
             await record_usage(
                 session,
                 api_key_id=key_id,
@@ -123,20 +131,36 @@ async def chat_completions(
                 completion_tokens=usage.completion_tokens,
                 cost_microusd=0,  # nothing was sent upstream, so it costs nothing
                 cached=True,
-                latency_ms=_elapsed_ms(started),
+                latency_ms=int(seconds * 1000),
+            )
+            # Own series: a cache hit must not look like the original provider answering.
+            metrics.observe_chat("cache_hit", "cache", seconds)
+            logger.info(
+                "chat completed",
+                extra={"api_key_id": key_id, "result": "cache_hit", "provider": hit.provider},
             )
             return hit.response
 
     try:
         result = await gateway_router.complete(body)
     except ProviderError as exc:  # only non-retryable ones reach here: the request is bad
+        seconds = _seconds_since(started)
         await record_usage(
             session,
             api_key_id=key_id,
             provider=exc.provider,
             model=None,
             status="error",
-            latency_ms=_elapsed_ms(started),
+            latency_ms=int(seconds * 1000),
+        )
+        metrics.observe_chat("bad_request", exc.provider, seconds)
+        logger.warning(
+            "request rejected by provider",
+            extra={
+                "api_key_id": key_id,
+                "provider": exc.provider,
+                "upstream_status": exc.status_code,
+            },
         )
         raise GatewayError(
             413 if exc.status_code == 413 else 400,
@@ -145,13 +169,21 @@ async def chat_completions(
             "rejected_by_provider",
         ) from exc
     except AllProvidersFailed as exc:
+        seconds = _seconds_since(started)
         await record_usage(
             session,
             api_key_id=key_id,
             provider=None,
             model=None,
             status="error",
-            latency_ms=_elapsed_ms(started),
+            latency_ms=int(seconds * 1000),
+        )
+        metrics.observe_attempts(exc.attempts)
+        metrics.observe_chat("all_providers_failed", "none", seconds)
+        attempts = [{"provider": a.provider, "outcome": a.outcome} for a in exc.attempts]
+        logger.error(
+            "all providers failed",
+            extra={"api_key_id": key_id, "result": "all_providers_failed", "attempts": attempts},
         )
         all_skipped = all(a.outcome == SKIPPED for a in exc.attempts)
         raise GatewayError(
@@ -159,13 +191,14 @@ async def chat_completions(
             "All providers failed or are temporarily unavailable.",
             "provider_unavailable",
             "all_providers_failed",
-            attempts=[{"provider": a.provider, "outcome": a.outcome} for a in exc.attempts],
+            attempts=attempts,
         ) from exc
 
     usage = result.response.usage
     cost, _ = pricing.cost_microusd(
         result.response.model, usage.prompt_tokens, usage.completion_tokens
     )
+    seconds = _seconds_since(started)
     await record_usage(
         session,
         api_key_id=key_id,
@@ -174,10 +207,33 @@ async def chat_completions(
         prompt_tokens=usage.prompt_tokens,
         completion_tokens=usage.completion_tokens,
         cost_microusd=cost,
-        latency_ms=_elapsed_ms(started),
+        latency_ms=int(seconds * 1000),
     )
     if cache_key is not None:
         await _cache_set(cache, cache_key, result.provider, result.response)
+
+    metrics.observe_attempts(result.attempts)
+    metrics.observe_chat("success", result.provider, seconds)
+    metrics.observe_provider_usage(
+        result.provider, usage.prompt_tokens, usage.completion_tokens, cost
+    )
+    fell_back = result.provider != gateway_router.providers[0].name
+    if fell_back:
+        metrics.fallbacks.labels(result.provider).inc()
+    # Prompts and replies are never logged: only metadata.
+    logger.info(
+        "chat completed",
+        extra={
+            "api_key_id": key_id,
+            "result": "success",
+            "provider": result.provider,
+            "attempts": len(result.attempts),
+            "fell_back": fell_back,
+            "prompt_tokens": usage.prompt_tokens,
+            "completion_tokens": usage.completion_tokens,
+            "cost_usd": cost / 1_000_000,
+        },
+    )
 
     response.headers["X-Gateway-Provider"] = result.provider
     response.headers["X-Gateway-Attempts"] = str(len(result.attempts))

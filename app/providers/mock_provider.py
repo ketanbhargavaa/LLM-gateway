@@ -39,7 +39,9 @@ class MockProvider(Provider):
     async def complete(self, request: ChatCompletionRequest) -> ChatCompletionResponse:
         self.calls += 1
         if self.latency_ms:
-            await asyncio.sleep(self.latency_ms / 1000)
+            # +/-30% jitter so latency graphs look like a real service, not a flat line
+            jitter = 1 + self._rng.uniform(-0.3, 0.3)
+            await asyncio.sleep(self.latency_ms * jitter / 1000)
         if self.failure_rate > 0 and self._rng.random() < self.failure_rate:
             raise ProviderError(
                 f"{self.name}: simulated outage", provider=self.name, status_code=503

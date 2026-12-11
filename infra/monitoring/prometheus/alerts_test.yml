@@ -1,0 +1,94 @@
+# Unit tests for alerts.yml. Run with:  promtool test rules infra/monitoring/prometheus/alerts_test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: one provider open for over a minute raises a warning
+    interval: 30s
+    input_series:
+      - series: 'gateway_circuit_breaker_state{provider="openai"}'
+        values: "0 0 2 2 2 2 2 2"
+      - series: 'gateway_circuit_breaker_state{provider="gemini"}'
+        values: "0 0 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 1m30s   # opened 30s ago: still pending, not firing
+        alertname: ProviderCircuitOpen
+        exp_alerts: []
+      - eval_time: 2m   # open for a full minute: fires
+        alertname: ProviderCircuitOpen
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              provider: openai
+            exp_annotations:
+              summary: "Provider openai is failing (circuit breaker open)"
+              description: "Traffic is being routed to the other providers. Check openai's status and API key."
+      - eval_time: 3m30s   # one healthy provider remains, so this must NOT fire
+        alertname: AllProvidersUnavailable
+        exp_alerts: []
+
+  - name: every provider open raises a critical alert
+    interval: 30s
+    input_series:
+      - series: 'gateway_circuit_breaker_state{provider="openai"}'
+        values: "2 2 2 2 2 2"
+      - series: 'gateway_circuit_breaker_state{provider="gemini"}'
+        values: "2 2 2 2 2 2"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: AllProvidersUnavailable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Every provider is unavailable"
+              description: "All circuit breakers are open, so chat requests are failing with 503."
+
+  - name: error rate alert needs both a high ratio and real traffic
+    interval: 30s
+    input_series:
+      # 10 errors per 30s out of 20 requests per 30s -> 50% errors
+      - series: 'gateway_http_requests_total{route="/v1/chat/completions",status="502"}'
+        values: "0+10x20"
+      - series: 'gateway_http_requests_total{route="/v1/chat/completions",status="200"}'
+        values: "0+10x20"
+      # a different, quiet deployment: 100% errors but almost no traffic
+      - series: 'gateway_http_requests_total{route="/other",status="500"}'
+        values: "0+10x20"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "More than 5% of chat requests are failing"
+              description: "The 5xx rate on /v1/chat/completions has been above 5% for 2 minutes."
+
+  - name: healthy traffic raises no error alert
+    interval: 30s
+    input_series:
+      - series: 'gateway_http_requests_total{route="/v1/chat/completions",status="200"}'
+        values: "0+20x20"
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: HighErrorRate
+        exp_alerts: []
+
+  - name: scrape failure raises GatewayDown
+    interval: 30s
+    input_series:
+      - series: 'up{job="gateway"}'
+        values: "1 1 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 2m30s
+        alertname: GatewayDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: gateway
+            exp_annotations:
+              summary: "The gateway cannot be scraped"
+              description: "Prometheus has not been able to scrape the gateway for 1 minute. It may be down."
