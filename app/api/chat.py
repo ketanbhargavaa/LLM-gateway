@@ -41,6 +41,7 @@ async def _enforce_rate_limit(
     try:
         result = await limiter.check(api_key_id, limit)
     except Exception:  # fail open: a broken Redis must not take the whole gateway down
+        metrics.observe_dependency_error("rate_limiter")
         logger.exception("rate limiter unavailable; allowing the request")
         return
     headers = {
@@ -61,20 +62,26 @@ async def _enforce_rate_limit(
     response.headers.update(headers)
 
 
-async def _cache_get(cache: ResponseCache, key: str) -> CachedResponse | None:
+async def _cache_get(cache: ResponseCache, metrics: Metrics, key: str) -> CachedResponse | None:
     try:
         return await cache.get(key)
     except Exception:  # fail open: treat as a miss
+        metrics.observe_dependency_error("cache_read")
         logger.exception("cache read failed; continuing without cache")
         return None
 
 
 async def _cache_set(
-    cache: ResponseCache, key: str, provider: str, response: ChatCompletionResponse
+    cache: ResponseCache,
+    metrics: Metrics,
+    key: str,
+    provider: str,
+    response: ChatCompletionResponse,
 ) -> None:
     try:
         await cache.set(key, provider, response)
     except Exception:
+        metrics.observe_dependency_error("cache_write")
         logger.exception("cache write failed; continuing")
 
 
@@ -116,7 +123,7 @@ async def chat_completions(
     response.headers["X-Gateway-Cache"] = "MISS" if cache_key else "BYPASS"
 
     if cache_key is not None:
-        hit = await _cache_get(cache, cache_key)
+        hit = await _cache_get(cache, metrics, cache_key)
         if hit is not None:
             response.headers["X-Gateway-Cache"] = "HIT"
             response.headers["X-Gateway-Provider"] = hit.provider
@@ -210,7 +217,7 @@ async def chat_completions(
         latency_ms=int(seconds * 1000),
     )
     if cache_key is not None:
-        await _cache_set(cache, cache_key, result.provider, result.response)
+        await _cache_set(cache, metrics, cache_key, result.provider, result.response)
 
     metrics.observe_attempts(result.attempts)
     metrics.observe_chat("success", result.provider, seconds)

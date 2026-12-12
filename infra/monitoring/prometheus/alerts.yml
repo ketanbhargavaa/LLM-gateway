@@ -70,3 +70,14 @@ groups:
         annotations:
           summary: "More than 20% of requests are being served by a fallback provider"
           description: "The primary provider is struggling. Cost and latency may change."
+
+      - alert: DependencyErrors
+        # Redis problems do not break requests (the gateway fails open), but rate limits and the
+        # cache silently stop working, so this must be visible.
+        expr: sum by (dependency) (rate(gateway_dependency_errors_total[5m])) > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.dependency }} is failing open"
+          description: "Redis errors are being ignored to keep serving requests. Rate limits and caching may not be working."

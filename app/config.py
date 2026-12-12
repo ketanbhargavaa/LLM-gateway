@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     database_url: str = "sqlite+aiosqlite:///./gateway.db"
     # Empty = in-memory store (single process only). Set to use Redis, e.g. redis://localhost:6379/0
     redis_url: str | None = None
+    redis_max_connections: int = 100
+    # Per-command timeout. Rate limiting and the cache fail open after this, so keep it short.
+    redis_timeout_seconds: float = 1.0
     # For tests and quick experiments only. Real deployments use `alembic upgrade head`.
     create_tables_on_startup: bool = False
 

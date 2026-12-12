@@ -4,7 +4,7 @@ A production-grade API gateway that sits in front of multiple LLM providers
 (OpenAI, Gemini, Grok). Apps call one OpenAI-compatible endpoint; the gateway adds
 fallback, a circuit breaker, API keys, rate limits, response caching, and cost tracking.
 
-**Status:** Phase 3 complete (Prometheus metrics, Grafana dashboard, alerts, structured logs, request IDs).
+**Status:** Phase 4 implementation is in place. Test coverage and real-service tests have passed; load-test validation is recorded in `docs/benchmarks.md` and should be rerun on the target machine before claiming a completed benchmark.
 
 ## Quick start (no Docker, no API keys)
 
@@ -14,7 +14,7 @@ Needs Python 3.12+.
 make install
 cp .env.example .env
 make admin-key                 # prints a key; paste it into .env as ADMIN_API_KEY=...
-make test                      # 142 tests
+make test                      # 178 tests
 make run                       # applies migrations, then serves http://localhost:8000/docs
 ```
 
@@ -61,6 +61,49 @@ make up
 > `/metrics` is unauthenticated, as is normal for Prometheus, and is only reachable on the Docker
 > network and `localhost` here. When deploying (Phase 5), block it from the public internet at the
 > load balancer.
+
+## Testing
+
+```bash
+make test         # 178 tests in a few seconds; needs no services
+make test-cov     # adds a coverage report and fails the build below 95% (currently 99%)
+make test-real    # the whole suite against real PostgreSQL and Redis (needs Docker)
+```
+
+- **Unit and API tests** cover routing, the circuit breaker, auth, rate limits, cache, budgets,
+  metrics, logging, request IDs, and the failure paths (provider crashes, corrupt cache entries,
+  an unreachable Redis).
+- **Real services.** `make test-real` uses throwaway Postgres and Redis containers on separate
+  ports. The tests refuse to run against a database whose name does not contain `test`.
+- **Concurrency tests** check that the rate limiter lets exactly the limit through under 300
+  simultaneous requests, that only one probe reaches a recovering provider, that no request is
+  lost or double-counted across the database, metrics and request IDs, and that Redis counters
+  stay atomic.
+- **Alert rules** have their own unit tests (`make alert-tests`).
+
+## Load testing
+
+Load tests use [k6](https://k6.io) and are in `loadtest/`. They need the gateway running in mock
+mode and `ADMIN_API_KEY` in `.env`.
+
+```bash
+make up                    # gateway + Postgres + Redis (or: make run)
+# In another terminal:
+make loadtest-all          # runs every scenario, writes docs/benchmarks.md, exits non-zero if any threshold fails
+# If Compose reports a stale/missing network:
+make reset-stack
+```
+
+| Scenario | What it proves |
+|---|---|
+| `steady.js` | Latency and errors at a fixed request rate. `make loadtest-sweep` repeats it at 50, 100, 200 and 400 requests/s to find where the gateway saturates |
+| `spike.js` | A sudden 5x traffic jump, then recovery |
+| `outage.js` | Steady traffic while the primary provider is broken and healed. **Passes only if no client request fails** and the fallback really served traffic |
+
+k6 runs in Docker by default. With a native install (`brew install k6`) add `NATIVE=1`. Results
+are written to `docs/benchmarks.md` by `make loadtest-report`. The report states what was
+measured: mock providers mean it shows the **gateway's own overhead**, not LLM speed, and the load
+generator shares the machine's CPU. Use your own results when you quote numbers.
 
 ## Observability
 
@@ -153,6 +196,21 @@ Every request still succeeds (served by `mock-gemini`); after 3 failures `mock-o
 
 ## Known limitations
 
+- **The budget can be overshot under concurrency.** The budget is checked before a request and
+  spend is recorded after it, so simultaneous requests can all pass the check. Measured with a
+  budget of exactly one request: 5 simultaneous requests were all served, and 50 simultaneous
+  requests served 15 (the size of the database connection pool). Closing this needs an atomic
+  reservation, for example a spend counter in Redis.
+- **A burst can reach a failing provider before the breaker opens.** Requests already in flight
+  are not stopped, so a failing provider can be called more than `BREAKER_FAILURE_THRESHOLD`
+  times. Every client still gets an answer from the fallback.
+- **Rate limiting and caching fail open.** If Redis is down, requests are still served, but
+  limits and cache stop working. The failures are counted in `gateway_dependency_errors_total` and
+  raise the `DependencyErrors` alert.
+- **Capacity is bounded by one process.** On a single shared CPU core the gateway sustained about
+  100 requests/s cleanly and saturated near 170-190. Running more workers (`uvicorn --workers N`)
+  needs Redis so limits are shared, and has not been load tested.
+
 - The fixed rate-limit window allows up to 2x the limit across a minute boundary.
 - Without `REDIS_URL`, limits, cache, and circuit-breaker state are per process.
 - The budget check reads the database on every request; a Redis-cached running total would be
@@ -185,7 +243,7 @@ Every request still succeeds (served by `mock-gemini`); after 3 failures `mock-o
 - [x] Phase 1: Core gateway (providers, router, circuit breaker)
 - [x] Phase 2: Auth, rate limits, cache, usage tracking
 - [x] Phase 3: Observability (Prometheus, Grafana)
-- [ ] Phase 4: Testing and load test
+- [ ] Phase 4: Testing and load test (implementation complete; final benchmark runs/report pending)
 - [ ] Phase 5: Terraform on AWS
 - [ ] Phase 6: Jenkins CI/CD
 - [ ] Phase 7: Docs, demo, showcase

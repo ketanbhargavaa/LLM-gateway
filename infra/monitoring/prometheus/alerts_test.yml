@@ -92,3 +92,29 @@ tests:
             exp_annotations:
               summary: "The gateway cannot be scraped"
               description: "Prometheus has not been able to scrape the gateway for 1 minute. It may be down."
+
+  - name: dependency errors raise a warning
+    interval: 30s
+    input_series:
+      - series: 'gateway_dependency_errors_total{dependency="rate_limiter"}'
+        values: "0+5x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DependencyErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              dependency: rate_limiter
+            exp_annotations:
+              summary: "rate_limiter is failing open"
+              description: "Redis errors are being ignored to keep serving requests. Rate limits and caching may not be working."
+
+  - name: no dependency errors, no alert
+    interval: 30s
+    input_series:
+      - series: 'gateway_dependency_errors_total{dependency="rate_limiter"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DependencyErrors
+        exp_alerts: []

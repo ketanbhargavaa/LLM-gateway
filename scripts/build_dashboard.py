@@ -79,15 +79,27 @@ def timeseries(title, targets, x, y, w=12, h=9, unit="short", stack=False, desc=
 
 
 def breaker_timeline(x, y, w=12, h=9):
-    mappings = [
-        {
-            "type": "value",
+    # Range mappings (not exact-value mappings): they match however the number arrives.
+    # The thresholds are kept as a fallback in case a future Grafana ignores the mappings.
+    def band(low, high, text, color, index):
+        return {
+            "type": "range",
             "options": {
-                "0": {"text": "Closed", "color": "green", "index": 0},
-                "1": {"text": "Half-open", "color": "yellow", "index": 1},
-                "2": {"text": "Open", "color": "red", "index": 2},
+                "from": low,
+                "to": high,
+                "result": {"text": text, "color": color, "index": index},
             },
         }
+
+    mappings = [
+        band(-0.5, 0.5, "Closed", "green", 0),
+        band(0.5, 1.5, "Half-open", "yellow", 1),
+        band(1.5, 2.5, "Open", "red", 2),
+    ]
+    steps = [
+        {"color": "green", "value": None},
+        {"color": "yellow", "value": 0.5},
+        {"color": "red", "value": 1.5},
     ]
     return {
         "id": _next_id(),
@@ -102,8 +114,10 @@ def breaker_timeline(x, y, w=12, h=9):
         "fieldConfig": {
             "defaults": {
                 "mappings": mappings,
-                "color": {"mode": "thresholds"},
-                "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": None}]},
+                # NOT "thresholds": with that mode this panel replaces the values with threshold
+                # labels ("< 0.500") and ignores the value mappings. Colours come from the mappings.
+                "color": {"mode": "fixed", "fixedColor": "green"},
+                "thresholds": {"mode": "absolute", "steps": steps},
                 "custom": {"fillOpacity": 80, "lineWidth": 0},
             },
             "overrides": [],

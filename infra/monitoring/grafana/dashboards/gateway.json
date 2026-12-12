@@ -414,19 +414,35 @@
         "defaults": {
           "mappings": [
             {
-              "type": "value",
+              "type": "range",
               "options": {
-                "0": {
+                "from": -0.5,
+                "to": 0.5,
+                "result": {
                   "text": "Closed",
                   "color": "green",
                   "index": 0
-                },
-                "1": {
+                }
+              }
+            },
+            {
+              "type": "range",
+              "options": {
+                "from": 0.5,
+                "to": 1.5,
+                "result": {
                   "text": "Half-open",
                   "color": "yellow",
                   "index": 1
-                },
-                "2": {
+                }
+              }
+            },
+            {
+              "type": "range",
+              "options": {
+                "from": 1.5,
+                "to": 2.5,
+                "result": {
                   "text": "Open",
                   "color": "red",
                   "index": 2
@@ -435,7 +451,8 @@
             }
           ],
           "color": {
-            "mode": "thresholds"
+            "mode": "fixed",
+            "fixedColor": "green"
           },
           "thresholds": {
             "mode": "absolute",
@@ -443,6 +460,14 @@
               {
                 "color": "green",
                 "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.5
+              },
+              {
+                "color": "red",
+                "value": 1.5
               }
             ]
           },

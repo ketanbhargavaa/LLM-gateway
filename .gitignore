@@ -9,3 +9,6 @@ build/
 dist/
 gateway.db
 *.db
+
+# k6 raw results: regenerate with `make loadtest`; commit docs/benchmarks.md instead
+loadtest/results/*.json

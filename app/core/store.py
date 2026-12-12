@@ -76,8 +76,22 @@ class RedisStore:
         self._r = client
 
     @classmethod
-    def from_url(cls, url: str) -> "RedisStore":
-        return cls(redis.from_url(url, decode_responses=True))
+    def from_url(
+        cls, url: str, *, max_connections: int = 100, timeout_seconds: float = 1.0
+    ) -> "RedisStore":
+        # BlockingConnectionPool makes extra callers wait for a free connection. The default
+        # pool raises "Too many connections" instead, which would switch rate limiting off
+        # (fail open) exactly when traffic is highest. The short timeouts stop a slow or hung
+        # Redis from stalling every request.
+        pool = redis.BlockingConnectionPool.from_url(
+            url,
+            decode_responses=True,
+            max_connections=max_connections,
+            timeout=timeout_seconds * 2,  # how long to wait for a free connection
+            socket_timeout=timeout_seconds,
+            socket_connect_timeout=timeout_seconds,
+        )
+        return cls(redis.Redis(connection_pool=pool))
 
     async def incr(self, key: str, ttl_seconds: int) -> int:
         # Create the key with its expiry first, so a crash can never leave a counter

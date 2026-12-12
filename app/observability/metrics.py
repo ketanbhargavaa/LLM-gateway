@@ -103,6 +103,12 @@ class Metrics:
             ["reason"],
             registry=r,
         )
+        self.dependency_errors = Counter(
+            "gateway_dependency_errors_total",
+            "Failures of Redis-backed features that the gateway worked around by failing open",
+            ["dependency"],
+            registry=r,
+        )
         self.info = Gauge(
             "gateway_info", "Build information", ["version", "provider_mode"], registry=r
         )
@@ -132,3 +138,6 @@ class Metrics:
 
     def observe_rejection(self, reason: str) -> None:
         self.rejections.labels(reason).inc()
+
+    def observe_dependency_error(self, dependency: str) -> None:
+        self.dependency_errors.labels(dependency).inc()

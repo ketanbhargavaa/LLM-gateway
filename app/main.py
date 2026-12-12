@@ -35,7 +35,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.session_factory = create_session_factory(engine)
 
     if settings.redis_url:
-        app.state.store = RedisStore.from_url(settings.redis_url)
+        app.state.store = RedisStore.from_url(
+            settings.redis_url,
+            max_connections=settings.redis_max_connections,
+            timeout_seconds=settings.redis_timeout_seconds,
+        )
         logger.info("using Redis for rate limits and cache")
     else:
         app.state.store = MemoryStore()
