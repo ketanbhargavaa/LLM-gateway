@@ -237,6 +237,21 @@ Every request still succeeds (served by `mock-gemini`); after 3 failures `mock-o
 | `make alert-tests` | Unit-test the Prometheus alert rules |
 | `make up` / `make down` | Start or stop the Docker stack |
 
+## CI/CD Pipeline (Jenkins)
+
+The [Jenkinsfile](Jenkinsfile) automates linting, testing, vulnerability scanning, and ECS Fargate deployment:
+
+1. **Lint** — `ruff check .` and `ruff format --check .`.
+2. **Test & Coverage** — `pytest` with branch coverage (`fail_under = 95` in `pyproject.toml`) and JUnit reporting.
+3. **Build Image** — Multi-stage Docker build (`Dockerfile`, non-root user).
+4. **Trivy Image Scan** — Scans the built image and **fails the build** on `HIGH` or `CRITICAL` vulnerabilities with available fixes (`--exit-code 1 --ignore-unfixed`).
+5. **Push to ECR** — Tags with `<short-sha>-<build>` and `latest`, then pushes to ECR (on `main`/`master` when `SKIP_DEPLOY` is false).
+6. **Deploy to ECS & Smoke Check** — Registers a new ECS task definition revision with the new image, updates the Fargate service, waits for stability, and verifies `GET /health` on the ALB.
+
+**Required Jenkins setup:**
+- Plugins: *Pipeline*, *Docker Pipeline*, *CloudBees AWS Credentials* (`aws-credentials` credential ID with ECR + ECS + ELBv2 permissions).
+- Tools on agent: Python 3.12+, Docker, AWS CLI v2 (`trivy` binary optional — falls back to `aquasec/trivy` container).
+
 ## Roadmap
 
 - [x] Phase 0: Repo and local setup
@@ -244,6 +259,6 @@ Every request still succeeds (served by `mock-gemini`); after 3 failures `mock-o
 - [x] Phase 2: Auth, rate limits, cache, usage tracking
 - [x] Phase 3: Observability (Prometheus, Grafana)
 - [x] Phase 4: Testing and load test (implementation complete; final benchmark runs/report pending)
-- [ ] Phase 5: Terraform on AWS
-- [ ] Phase 6: Jenkins CI/CD
+- [x] Phase 5: Terraform on AWS
+- [x] Phase 6: Jenkins CI/CD
 - [ ] Phase 7: Docs, demo, showcase
