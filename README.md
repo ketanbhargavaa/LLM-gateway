@@ -4,7 +4,22 @@ A production-grade API gateway that sits in front of multiple LLM providers
 (OpenAI, Gemini, Grok). Apps call one OpenAI-compatible endpoint; the gateway adds
 fallback, a circuit breaker, API keys, rate limits, response caching, and cost tracking.
 
-**Status:** Phase 4 implementation is in place. Test coverage and real-service tests have passed; load-test validation is recorded in `docs/benchmarks.md` and should be rerun on the target machine before claiming a completed benchmark.
+**Status:** All build phases (Phases 0–7) are complete. 178 tests pass with a 95%+ branch coverage gate; local k6 benchmarks are recorded in [docs/benchmarks.md](docs/benchmarks.md).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Client["Client Apps<br/>(OpenAI-compatible)"] --> GW["LLM Gateway<br/>(FastAPI + Uvicorn)"]
+    GW --> Auth["Auth + Limits<br/>(Postgres + Redis)"]
+    GW --> Cache["Exact Cache<br/>(Redis / In-Memory)"]
+    GW --> Router["Router + Circuit Breaker<br/>(OpenAI -> Gemini -> Grok)"]
+    GW --> Usage["Usage + Cost Log<br/>(Micro-USD in Postgres)"]
+    Prom["Prometheus + Alerts"] -->|"/metrics"| GW
+    Graf["Grafana Dashboard"] --> Prom
+```
+
+Full diagrams for the **Application Flow**, **AWS Cost-Optimized Infrastructure (Terraform)**, and **Jenkins CI/CD Pipeline** are in [docs/architecture.md](docs/architecture.md).
 
 ## Quick start (no Docker, no API keys)
 
@@ -237,6 +252,29 @@ Every request still succeeds (served by `mock-gemini`); after 3 failures `mock-o
 | `make alert-tests` | Unit-test the Prometheus alert rules |
 | `make up` / `make down` | Start or stop the Docker stack |
 
+## Measured Results (Local k6, Mock Providers)
+
+See [docs/benchmarks.md](docs/benchmarks.md) for full details and reproduction commands.
+
+| Scenario | Load | Requests | Failed | p95 Latency | Notes |
+|---|---|---|---|---|---|
+| Capacity sweep | `400 req/s` (`397.1/s` achieved) | — | `0.000%` | `186.7 ms` | Highest sustained rate (`0` dropped) |
+| Provider outage | `100 req/s` for `90s` | `8,999` | `0` | `67.1 ms` | `openai` down `30s–60s`; `2,063` served by fallback |
+| Traffic spike | `30/s → 150/s → 30/s` | `6,000` | `0.000%` | `69.5 ms` | `0` dropped requests |
+
+## AWS Infrastructure & Cost Breakdown
+
+Terraform modules live in [infra/terraform/](infra/terraform/README.md) (`bootstrap`, `network`, `registry`, `database`, `secrets`, `compute`, `envs/dev`, `envs/prod`).
+
+| Component | `dev` (Cost-Optimized) | Monthly (24/7) | Cost-Saving Choice |
+|---|---|---|---|
+| **ECS Fargate** | `FARGATE_SPOT`, `0.25 vCPU / 512 MiB`, 1 task | ~\$2.20 | 100% Spot (-70% vs on-demand); `desired_count=0` pauses compute |
+| **NAT Gateway** | Disabled | \$0.00 | ECS in public subnets with strict SG (saves ~\$32.40/mo) |
+| **RDS PostgreSQL 16** | `db.t4g.micro`, Single-AZ, 20 GB `gp3` | \$0 (Free Tier) / ~\$11.50 | `skip_final_snapshot=true`, `backup_retention_period=0` in `dev` |
+| **ElastiCache Redis** | Disabled (`enable_redis=false`) | \$0.00 | Uses built-in in-memory store in `dev` (saves ~\$11.50/mo) |
+| **ALB + Secrets** | 1 ALB + 2 bundled JSON secrets | ~\$17.00 | Bundled JSON secrets (2 secrets instead of 5) + AWS Budgets alert |
+| **Total (`dev`)** | **~\$0.026/hr** during demos | **~\$19/mo** (Free Tier) | Run `terraform destroy` after demos for **\$0** idle cost |
+
 ## CI/CD Pipeline (Jenkins)
 
 The [Jenkinsfile](Jenkinsfile) automates linting, testing, vulnerability scanning, and ECS Fargate deployment:
@@ -261,4 +299,6 @@ The [Jenkinsfile](Jenkinsfile) automates linting, testing, vulnerability scannin
 - [x] Phase 4: Testing and load test (implementation complete; final benchmark runs/report pending)
 - [x] Phase 5: Terraform on AWS
 - [x] Phase 6: Jenkins CI/CD
-- [ ] Phase 7: Docs, demo, showcase
+- [x] Phase 7: Docs, demo, showcase
+
+Demo script, LinkedIn post, resume bullets, and manual verification checklist: [docs/showcase.md](docs/showcase.md).

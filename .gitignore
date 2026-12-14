@@ -14,6 +14,10 @@ gateway.db
 # k6 raw results: regenerate with `make loadtest`; commit docs/benchmarks.md instead
 loadtest/results/*.json
 
+# Raw screen recordings (keep docs/demo.gif for README; host raw videos externally)
+*.mp4
+*.mov
+
 # Terraform
 .terraform/
 *.tfstate
