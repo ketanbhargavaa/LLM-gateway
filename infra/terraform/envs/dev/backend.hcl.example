@@ -1,0 +1,7 @@
+# Copy to backend.hcl and fill in the outputs from infra/terraform/bootstrap.
+# Then run: terraform init -backend-config=backend.hcl
+bucket         = "llm-gateway-tfstate-<ACCOUNT_ID>-us-east-1"
+key            = "envs/dev/terraform.tfstate"
+region         = "us-east-1"
+dynamodb_table = "llm-gateway-tf-locks"
+encrypt        = true

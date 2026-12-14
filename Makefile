@@ -2,7 +2,7 @@ PYTHON ?= python3
 VENV := .venv
 BIN := $(VENV)/bin
 
-.PHONY: test-cov test-real loadtest-steady loadtest-sweep loadtest-spike loadtest-outage loadtest-all loadtest-report install migrate run test lint fmt up down reset-stack admin-key dashboard alert-tests demo-traffic demo-break demo-heal demo-status
+.PHONY: test-cov test-real loadtest-steady loadtest-sweep loadtest-spike loadtest-outage loadtest-all loadtest-report install migrate run test lint fmt up down reset-stack admin-key dashboard alert-tests demo-traffic demo-break demo-heal demo-status tf-fmt tf-validate
 
 install:
 	@$(PYTHON) -c "import sys; sys.exit(0 if sys.version_info >= (3, 12) else 'Python 3.12+ required, found ' + sys.version.split()[0])"
@@ -133,3 +133,14 @@ loadtest-all:
 	echo "\n=== Benchmark report ==="; \
 	$(MAKE) --no-print-directory loadtest-report || status=1; \
 	exit $$status
+
+# ---- Terraform (Phase 5) ----
+tf-fmt:
+	terraform fmt -recursive infra/terraform
+
+tf-validate:
+	@for dir in infra/terraform/bootstrap infra/terraform/envs/dev infra/terraform/envs/prod; do \
+		echo "=== Validating $$dir ==="; \
+		terraform -chdir=$$dir init -backend=false -input=false >/dev/null && \
+		terraform -chdir=$$dir validate; \
+	done

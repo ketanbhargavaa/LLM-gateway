@@ -1,0 +1,7 @@
+# Copy to terraform.tfvars (never commit terraform.tfvars with real keys).
+aws_region    = "us-east-1"
+provider_mode = "mock"
+
+# Set desired_count = 0 on first apply if you haven't pushed an image to ECR yet,
+# then push your image and set desired_count = 1.
+desired_count = 1

@@ -12,3 +12,13 @@ gateway.db
 
 # k6 raw results: regenerate with `make loadtest`; commit docs/benchmarks.md instead
 loadtest/results/*.json
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+backend.hcl
+!backend.hcl.example
+.terraform.lock.hcl
